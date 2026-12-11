@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -1012,6 +1013,13 @@ private fun MapScreen(
                 }
             },
             enabled = location != null,
+            // Dark fill so the button stays readable on top of light map tiles.
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = Color(0xCC111713),
+                contentColor = Forest,
+                disabledContainerColor = Color(0x99111713),
+                disabledContentColor = MutedText
+            ),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(12.dp)
