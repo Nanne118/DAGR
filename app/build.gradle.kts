@@ -7,6 +7,8 @@ plugins {
 
 // Version scheme (see RELEASING.md): versionName is the phase version x.y.z, set by hand.
 // The build number is the git commit count; it is also the versionCode, so it always increases.
+// Commit before every build that goes on the phone (scripts/install-apk.ps1 enforces this),
+// so each installed build has its own number.
 fun git(vararg args: String): String? = try {
     providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
 } catch (_: Exception) {
@@ -14,7 +16,6 @@ fun git(vararg args: String): String? = try {
 }
 val gitBuildNumber = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
 val gitCommit = git("rev-parse", "--short", "HEAD") ?: "unknown"
-val gitModified = !git("status", "--porcelain").isNullOrEmpty()
 
 android {
     namespace = "org.dagr.navigation"
@@ -27,7 +28,6 @@ android {
         versionCode = gitBuildNumber
         versionName = "0.1.0"
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
-        buildConfigField("boolean", "GIT_MODIFIED", gitModified.toString())
     }
 
     buildFeatures {

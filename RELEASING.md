@@ -6,7 +6,7 @@ How DAGR test builds get from this PC to GitHub Releases, and when they should. 
 
 | | Build and install | Release |
 | --- | --- | --- |
-| What | `.\gradlew.bat :app:assembleDebug`, then install on the USB-connected phone | `.\scripts\release-apk.ps1` (add `-Install` to also install over USB) |
+| What | Commit, then `.\scripts\install-apk.ps1` (builds, tests, installs over USB) | `.\scripts\release-apk.ps1` (add `-Install` to also install over USB) |
 | Where it goes | Only the phone on the cable | Public GitHub pre-release `v<version>-build<n>`, downloadable anywhere |
 | How often | Every iteration, as often as needed | Only at the moments below |
 
@@ -59,7 +59,7 @@ Versions read `x.y.z build n`, for example `0.1.0 build 7`. The app shows its ve
   - **x (major)** stays 0 until 1.0.0.
   - **y (minor)** is the phase, as in the table below.
   - **z (patch)** goes up for a fix-only release after a phase's release, for example 0.2.0 → 0.2.1.
-- **build n** is the git commit count, worked out at build time. It is also Android's `versionCode`, so it keeps increasing and every build can be traced to exactly one commit. Settings shows the short commit hash too, and adds `(modified)` when the APK was built from uncommitted changes. Such a build must never be released; the script requires a clean working tree.
+- **build n** is the git commit count, worked out at build time. It is also Android's `versionCode`, so it keeps increasing and every build can be traced to exactly one commit. Settings shows the short commit hash too. **Every build that goes on the phone is committed first**, so each one has its own number. `scripts/install-apk.ps1` and the release script both refuse to run with uncommitted changes. Small work-in-progress commits are fine.
 
 | Version | Phase | Ends when |
 | --- | --- | --- |

@@ -1106,9 +1106,7 @@ private fun SettingsDialog(
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "DAGR ${BuildConfig.VERSION_NAME} build ${BuildConfig.VERSION_CODE}" +
-                        (if (BuildConfig.GIT_MODIFIED) " (modified)" else "") +
-                        " · ${BuildConfig.GIT_COMMIT}",
+                    "DAGR ${BuildConfig.VERSION_NAME} build ${BuildConfig.VERSION_CODE} · ${BuildConfig.GIT_COMMIT}",
                     color = MutedText,
                     style = MaterialTheme.typography.labelSmall
                 )

@@ -8,7 +8,7 @@ Read [RELEASING.md](RELEASING.md) before building for the phone. In short: insta
 
 ## Working on this project
 
-- Test phone: Samsung Galaxy A50 (SM-A505FN), Android 11, USB debugging. `adb` is on PATH (`C:\Program Files (x86)\ADB & Fastboot++\adb.exe`). Install with `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
+- Test phone: Samsung Galaxy A50 (SM-A505FN), Android 11, USB debugging. `adb` is on PATH (`C:\Program Files (x86)\ADB & Fastboot++\adb.exe`). Commit first, then install with `.\scripts\install-apk.ps1`. Every phone build is committed so it gets its own build number; the script refuses to run with uncommitted changes.
 - Android 11 has no `fused` location provider; position comes from GPS plus network.
 - Build and test: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest`. A "daemon terminated unexpectedly" message from the Kotlin daemon is harmless if the exit code is 0.
 - The GitHub CLI is installed and logged in. A new shell may need PATH refreshed from the registry before `gh` is found.
