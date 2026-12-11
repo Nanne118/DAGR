@@ -546,9 +546,11 @@ private fun DagrApp() {
             } else {
                 draftCoordinates ?: location?.let { it.latitude to it.longitude }
             },
+            collections = collections,
+            initialCollectionId = selectedCollectionId,
             onDismiss = { showWaypointEditor = false },
-            onSave = { name, latitude, longitude ->
-                val targetCollection = selectedCollectionId
+            onSave = { name, latitude, longitude, chosenCollectionId ->
+                val targetCollection = chosenCollectionId ?: selectedCollectionId
                 if (targetCollection != null) {
                     val oldWaypoint = editingWaypoint
                     scope.launch(Dispatchers.IO) {
@@ -1251,10 +1253,15 @@ private fun SettingsDialog(
 private fun WaypointEditorDialog(
     waypoint: Waypoint?,
     coordinates: Pair<Double, Double>?,
+    collections: List<WaypointCollection>,
+    initialCollectionId: String?,
     onDismiss: () -> Unit,
-    onSave: (String, Double, Double) -> Unit
+    onSave: (name: String, latitude: Double, longitude: Double, collectionId: String?) -> Unit
 ) {
     var name by remember(waypoint?.id) { mutableStateOf(waypoint?.name.orEmpty()) }
+    // New waypoints: which set they go into (defaults to the set selected in the Waypoints tab).
+    var targetCollectionId by remember { mutableStateOf(initialCollectionId ?: collections.firstOrNull()?.id) }
+    var setMenuExpanded by remember { mutableStateOf(false) }
     var latitude by remember(waypoint?.id, coordinates) {
         mutableStateOf(waypoint?.latitude?.toString() ?: coordinates?.first?.toString().orEmpty())
     }
@@ -1268,6 +1275,38 @@ private fun WaypointEditorDialog(
         title = { Text(if (waypoint == null) "Add waypoint" else "Edit waypoint") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (waypoint == null && collections.isNotEmpty()) {
+                    val target = collections.firstOrNull { it.id == targetCollectionId }
+                    Text("Waypoint set", style = MaterialTheme.typography.labelMedium, color = MutedText)
+                    Box {
+                        OutlinedButton(
+                            onClick = { setMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (target != null) {
+                                WaypointBadge(setStyle(target.styleIndex), null, 18.dp)
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(target?.name ?: "Choose a set", modifier = Modifier.weight(1f))
+                            Text("▾")
+                        }
+                        DropdownMenu(
+                            expanded = setMenuExpanded,
+                            onDismissRequest = { setMenuExpanded = false }
+                        ) {
+                            collections.forEach { set ->
+                                DropdownMenuItem(
+                                    leadingIcon = { WaypointBadge(setStyle(set.styleIndex), null, 18.dp) },
+                                    text = { Text(set.name) },
+                                    onClick = {
+                                        targetCollectionId = set.id
+                                        setMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1300,7 +1339,7 @@ private fun WaypointEditorDialog(
                     lat == null || lon == null || !lat.isFinite() || !lon.isFinite() ||
                         lat !in -90.0..90.0 || lon !in -180.0..180.0 ->
                         validationMessage = "Enter valid latitude and longitude values."
-                    else -> onSave(name.trim(), lat, lon)
+                    else -> onSave(name.trim(), lat, lon, targetCollectionId)
                 }
             }) { Text("Save") }
         },

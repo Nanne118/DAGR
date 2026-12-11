@@ -9,6 +9,7 @@ User-visible changes for each GitHub release. Add entries under *Unreleased* as 
 - The map shows the waypoints of every set, not only the selected one. The active waypoint is drawn larger with a white outline.
 - The Waypoints list and the Navigate destination card show the same numbered markers.
 - The map's Recenter button has a dark background, so it is readable on top of the map.
+- When adding a waypoint (from the map or at your current position) you choose which set it goes into. The choice defaults to the set selected in the Waypoints tab.
 - The active destination stays selected when you switch to another set in the Waypoints tab.
 ## 0.1.0 build 8 (2026-12-11)
 
