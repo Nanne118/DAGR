@@ -4,7 +4,7 @@ Android hiking and navigation app (Kotlin, Jetpack Compose, Room, osmdroid). See
 
 ## Releases
 
-Read [RELEASING.md](RELEASING.md) before building for the phone. In short: install over USB as often as needed, but publish a GitHub release only at the moments it lists. Ask the owner when unsure, and never delete releases. Add every user-visible change to `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when committing it. The version is `x.y.z build n`, where n is the git commit count (worked out in `app/build.gradle.kts`).
+Read [RELEASING.md](RELEASING.md) before building for the phone. In short: install over USB as often as needed, but publish a GitHub release only at the moments it lists. Ask the owner when unsure, and never delete releases. Add every user-visible change to `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) when committing it. The version is `x.y.z build n`, where n is the git commit count (worked out in `app/build.gradle.kts`). Release tags are `v<x.y.z>-build.<n>`. The dot matters: GitHub orders releases by date and breaks same-day ties by SemVer, and `build12` would sort as text below `build4`. Renaming a tag later did not re-sort the builds 4, 8 and 12 released on 2026-12-11.
 
 ## Working on this project
 
