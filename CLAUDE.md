@@ -1,0 +1,18 @@
+# DAGR: notes for Claude
+
+Android hiking and navigation app (Kotlin, Jetpack Compose, Room, osmdroid). See [README.md](README.md) for the build, [ROADMAP.md](ROADMAP.md) for features, and [REVIEW_BACKLOG.md](REVIEW_BACKLOG.md) for open defects and device checks.
+
+## Releases
+
+Read [RELEASING.md](RELEASING.md) before building for the phone. In short: install over USB as often as needed, but publish a GitHub release only at the moments it lists. Ask the owner when unsure, and never delete releases.
+
+## Working on this project
+
+- Test phone: Samsung Galaxy A50 (SM-A505FN), Android 11, USB debugging. `adb` is on PATH (`C:\Program Files (x86)\ADB & Fastboot++\adb.exe`). Install with `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
+- Android 11 has no `fused` location provider; position comes from GPS plus network.
+- Build and test: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest`. A "daemon terminated unexpectedly" message from the Kotlin daemon is harmless if the exit code is 0.
+- The GitHub CLI is installed and logged in. A new shell may need PATH refreshed from the registry before `gh` is found.
+- The repository is **public**. `Examples/Digital_Compass_Android/` holds third-party screenshots with an ad banner. It is git-ignored and must stay out of git.
+- Commit messages in PowerShell 5.1: here-strings piped to `git commit -F -` do not work. Write the message to a file in the scratchpad and use `git commit -F <file>`.
+- Put pure logic (heading, location quality, coordinate and GPX math) in small files with JVM unit tests, as `HeadingMath.kt` and `LocationQuality.kt` do.
+- When the owner reports phone test results, tick or update the checklist in `REVIEW_BACKLOG.md`.

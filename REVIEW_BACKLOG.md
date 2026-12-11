@@ -11,12 +11,14 @@ Open findings from the first-release review (December 2026) and device checks st
 
 ## Still to verify on a device
 
-- [ ] Indoors: a network or fused position appears within a few seconds; outdoors it switches to `GPS FIX`
+- [x] Indoors: a network position appears within a few seconds (confirmed on the A50)
+- [ ] Outdoors: the status switches to `GPS FIX`
 - [ ] Turning location off and on in quick settings updates the status without restarting the app
 - [ ] Compass heading matches a reference compass flat, tilted, and upright, in portrait and landscape
 - [ ] The calibration hint appears near magnets or metal and disappears after a figure-8
 - [ ] Bearing: the orange marker points at a waypoint about 100 m away, and the distance decreases while walking
-- [ ] Map: the first fix centres and zooms; Recenter works; "Add WP" in the top bar adds a waypoint exactly at the centre dot
+- [x] Map: the first fix centres and zooms (confirmed on the A50)
+- [ ] Map: Recenter works; "Add WP" in the top bar adds a waypoint exactly at the centre dot
 - [ ] GPX: an exported file opens in another app (for example OsmAnd) and imports back into DAGR
 - [ ] MGRS matches a known reference point
 - [ ] Rotating the screen and switching apps keeps state and does not crash
