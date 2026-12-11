@@ -5,6 +5,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Version scheme (see RELEASING.md): versionName is the phase version x.y.z, set by hand.
+// The build number is the git commit count; it is also the versionCode, so it always increases.
+fun git(vararg args: String): String? = try {
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
+} catch (_: Exception) {
+    null
+}
+val gitBuildNumber = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+val gitCommit = git("rev-parse", "--short", "HEAD") ?: "unknown"
+val gitModified = !git("status", "--porcelain").isNullOrEmpty()
+
 android {
     namespace = "org.dagr.navigation"
     compileSdk = 35
@@ -13,12 +24,15 @@ android {
         applicationId = "org.dagr.navigation"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = gitBuildNumber
         versionName = "0.1.0"
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "GIT_MODIFIED", gitModified.toString())
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

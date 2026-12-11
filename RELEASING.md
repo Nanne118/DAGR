@@ -5,12 +5,16 @@ How DAGR test builds get from this PC to GitHub Releases, and when they should. 
 ## Build or release?
 
 | | Build and install | Release |
-|---|---|---|
+| --- | --- | --- |
 | What | `.\gradlew.bat :app:assembleDebug`, then install on the USB-connected phone | `.\scripts\release-apk.ps1` (add `-Install` to also install over USB) |
 | Where it goes | Only the phone on the cable | Public GitHub pre-release `v<version>-build<n>`, downloadable anywhere |
 | How often | Every iteration, as often as needed | Only at the moments below |
 
 Releases are permanent. They are never deleted unless the owner asks, so each one should be worth keeping.
+
+## Changelog
+
+Whenever a user-visible change is committed, add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md), written for the owner rather than as a code description. The release script refuses to run when that section is empty: no user-visible change means nothing to release. It uses the entries as the GitHub release notes, then moves them under the new release's heading in its own commit.
 
 ## Release when
 
@@ -49,10 +53,16 @@ When the rules clearly say yes, release and report it in the same message (tag, 
 
 ## Phases and versions
 
-`versionName` follows the roadmap. The build number (`-build<n>`) is the commit count and increases by itself.
+Versions read `x.y.z build n`, for example `0.1.0 build 7`. The app shows its version at the bottom of Settings.
+
+- **x.y.z** (`versionName` in `app/build.gradle.kts`) is set by hand:
+  - **x (major)** stays 0 until 1.0.0.
+  - **y (minor)** is the phase, as in the table below.
+  - **z (patch)** goes up for a fix-only release after a phase's release, for example 0.2.0 → 0.2.1.
+- **build n** is the git commit count, worked out at build time. It is also Android's `versionCode`, so it keeps increasing and every build can be traced to exactly one commit. Settings shows the short commit hash too, and adds `(modified)` when the APK was built from uncommitted changes. Such a build must never be released; the script requires a clean working tree.
 
 | Version | Phase | Ends when |
-|---|---|---|
+| --- | --- | --- |
 | 0.1.x | First release: the scope in [ROADMAP.md](ROADMAP.md) plus the *First-release gaps* in [REVIEW_BACKLOG.md](REVIEW_BACKLOG.md) | Every first-release item works and the device checklist in the backlog is ticked |
 | 0.2.0 | Compass and sensors: magnetic/true toggle, upright labels, µT readout, keep screen on, sensor status | The roadmap section is done and verified on the phone |
 | 0.3.0 | Heading tape | The roadmap section is done and verified on the phone |
