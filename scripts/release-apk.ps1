@@ -13,12 +13,20 @@
     those entries under the release's heading in CHANGELOG.md and commit and push that.
     Releases are never deleted unless -Keep is given.
 
+    -Commit releases an earlier commit instead of the newest one, for when docs-only commits
+    landed after the build that was tested on the phone. That commit is built in a temporary
+    git worktree, so the build number and code match the tested build exactly. It is refused when
+    a later commit changes the app itself, because the changelog entries would then be mislabelled.
+
 .EXAMPLE
     .\scripts\release-apk.ps1
-    .\scripts\release-apk.ps1 -Install    # also install on the USB-connected phone
-    .\scripts\release-apk.ps1 -Keep 5     # also delete build releases older than the newest 5
+    .\scripts\release-apk.ps1 -Install          # also install on the USB-connected phone
+    .\scripts\release-apk.ps1 -Commit fa98eb3   # release the tested build, not later docs commits
+    .\scripts\release-apk.ps1 -Keep 5           # also delete build releases older than the newest 5
 #>
 param(
+    # Commit to release (hash, tag or other git revision). Defaults to the newest commit (HEAD).
+    [string]$Commit = 'HEAD',
     # 0 (the default) keeps every release.
     [int]$Keep = 0,
     [switch]$Install
@@ -33,10 +41,36 @@ function Invoke-Checked([string]$what, [scriptblock]$command) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
 }
 
+# Runs a native command for its exit code only. Windows PowerShell 5.1 turns redirected stderr
+# into errors, which would stop the script under $ErrorActionPreference = 'Stop'.
+function Test-Native([scriptblock]$command) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $command *> $null; return $LASTEXITCODE -eq 0 } finally { $ErrorActionPreference = $previous }
+}
+
 if (git status --porcelain) {
     throw 'The working tree has uncommitted changes. Commit them first so the release matches its source.'
 }
 Invoke-Checked 'gh auth status' { gh auth status *> $null }
+
+# The commit to release.
+$commit = (git rev-parse --verify --quiet "$Commit^{commit}")
+if (-not $commit) { throw "'$Commit' is not a commit in this repository." }
+$commit = $commit.Trim()
+$head = (git rev-parse HEAD).Trim()
+$isHead = $commit -eq $head
+if (-not $isHead) {
+    if (-not (Test-Native { git merge-base --is-ancestor $commit HEAD })) {
+        throw "Commit $Commit is not part of the current branch."
+    }
+    # Only docs or other non-app files may have changed since the released commit.
+    $appPaths = @('app', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle')
+    $appChanges = git diff --name-only $commit HEAD -- $appPaths
+    if ($appChanges) {
+        throw "Commits after $Commit change the app ($($appChanges -join ', ')). Release the newest commit instead, or the changelog entries would be mislabelled."
+    }
+}
 
 # Release notes come from the "Unreleased" section of CHANGELOG.md.
 $changelogPath = Join-Path $root 'CHANGELOG.md'
@@ -48,16 +82,40 @@ if ($entries -notmatch '(?m)^- ') {
     throw 'CHANGELOG.md has nothing under "## Unreleased". Add the user-visible changes first (see RELEASING.md).'
 }
 
-Invoke-Checked 'Gradle build' { .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --console=plain -q }
-
-$versionName = (Select-String -Path app\build.gradle.kts -Pattern 'versionName\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-$buildNumber = (git rev-list --count HEAD).Trim()
-$commit = (git rev-parse HEAD).Trim()
-$subject = (git log -1 --pretty=%s).Trim()
+$buildGradle = (git show "${commit}:app/build.gradle.kts") -join "`n"
+$versionName = [regex]::Match($buildGradle, 'versionName\s*=\s*"([^"]+)"').Groups[1].Value
+$buildNumber = (git rev-list --count $commit).Trim()
+$subject = (git log -1 --pretty=%s $commit).Trim()
 $tag = "v$versionName-build$buildNumber"
+if (Test-Native { gh release view $tag }) { throw "Release $tag already exists; build $buildNumber was released before." }
 
+# Build: in the repository for the newest commit, otherwise in a temporary worktree at $commit.
+$worktree = $null
 $apk = Join-Path $env:TEMP "DAGR-$tag.apk"
-Copy-Item app\build\outputs\apk\debug\app-debug.apk $apk -Force
+try {
+    $buildDir = $root
+    if (-not $isHead) {
+        $worktree = Join-Path $env:TEMP "dagr-release-$buildNumber"
+        if (Test-Path $worktree) {
+            [void](Test-Native { git worktree remove --force $worktree })
+            Remove-Item -Recurse -Force $worktree -ErrorAction SilentlyContinue
+        }
+        Invoke-Checked 'git worktree add' { git worktree add --detach $worktree $commit }
+        $buildDir = $worktree
+    }
+    Push-Location $buildDir
+    try {
+        Invoke-Checked 'Gradle build' { .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --console=plain -q }
+    } finally {
+        Pop-Location
+    }
+    Copy-Item (Join-Path $buildDir 'app\build\outputs\apk\debug\app-debug.apk') $apk -Force
+} finally {
+    if ($worktree) {
+        [void](Test-Native { git worktree remove --force $worktree })
+        Remove-Item -Recurse -Force $worktree -ErrorAction SilentlyContinue
+    }
+}
 
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
 Invoke-Checked 'git push' { git push origin $branch }
@@ -73,6 +131,10 @@ Signed with the development PC's debug key, so it updates the app installed from
 "@
 Invoke-Checked 'gh release create' {
     gh release create $tag $apk --target $commit --title "DAGR $versionName build $buildNumber" --notes $notes --prerelease
+}
+
+if ($Install) {
+    Invoke-Checked 'adb install' { adb install -r $apk }
 }
 Remove-Item $apk
 
@@ -96,10 +158,6 @@ if ($Keep -gt 0) {
         Write-Host "Deleting old release $($_.tagName)"
         Invoke-Checked "gh release delete $($_.tagName)" { gh release delete $_.tagName --cleanup-tag --yes }
     }
-}
-
-if ($Install) {
-    Invoke-Checked 'adb install' { adb install -r app\build\outputs\apk\debug\app-debug.apk }
 }
 
 Write-Host "Released $tag"

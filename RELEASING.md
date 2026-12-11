@@ -12,6 +12,8 @@ How DAGR test builds get from this PC to GitHub Releases, and when they should. 
 
 Releases are permanent. They are never deleted unless the owner asks, so each one should be worth keeping.
 
+**Release the build that was tested.** If docs-only commits (roadmap, backlog, notes) landed after the build the owner tested on the phone, release that tested build with `.\scripts\release-apk.ps1 -Commit <hash>`. Releasing the newest commit would publish the same app under a new build number. The script builds the given commit in a temporary worktree, so the build number matches the phone. It refuses when a later commit changes the app.
+
 ## Changelog
 
 Whenever a user-visible change is committed, add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md), written for the owner rather than as a code description. The release script refuses to run when that section is empty: no user-visible change means nothing to release. It uses the entries as the GitHub release notes, then moves them under the new release's heading in its own commit.
