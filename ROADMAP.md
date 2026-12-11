@@ -36,6 +36,18 @@ Compass dial:
 - Bubble level (crosshair and ball in the centre of the dial) to show when the phone is held flat enough for an accurate reading
 - Smooth, animated dial rotation. Basic heading smoothing has been in place since the first-release fixes; polish the animation and make the smoothing strength adjustable.
 
+Distance scale on the dial (range rings):
+
+- Turn the compass dial into a small radar-style plot. The centre is your position, and the active waypoint is drawn at its real distance as well as its bearing, using its set marker and number. As you walk towards it, you see it move in towards the centre.
+- Range rings with labels (for example 250 m / 500 m / 1 km) give a quick visual estimate of the distance still to go, alongside the exact `DIST` figure.
+- Scale steps of 100 m, 250 m, 500 m, 1 km, 2.5 km, 5 km and 10 km:
+  - **Auto** (default) picks the step that keeps the waypoint at roughly 50–80% of the dial radius. It steps down as you get closer, with a little hysteresis so it does not flip back and forth at a boundary.
+  - **Manual:** you can lock a scale with + / − buttons or a pinch on the dial. The current scale is always shown on the dial.
+- Beyond the scale: a waypoint further away than the outer ring sits on the rim with an outward arrow, so the bearing stays readable.
+- Arrival: within the arrival radius (see *Navigation quality*), the waypoint reaches the centre ring and the dial shows that you have arrived.
+- Optional: also plot the other waypoints of the active set, smaller and dimmed, to show what is nearby.
+- Reuse the scale logic for the heading tape's distance-to-go readout, and cover it with unit tests: choosing the scale step, the hysteresis, and placing a waypoint by distance and bearing.
+
 Settings and diagnostics (`…024148`, `…024134`):
 
 - **Show magnetic field strength**: a µT readout on the Navigate screen, warning when the field is far outside the normal Earth range (about 25–65 µT), which points to nearby metal or electronics
