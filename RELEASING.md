@@ -7,7 +7,7 @@ How DAGR test builds get from this PC to GitHub Releases, and when they should. 
 | | Build and install | Release |
 | --- | --- | --- |
 | What | Commit, then `.\scripts\install-apk.ps1` (builds, tests, installs over USB) | `.\scripts\release-apk.ps1` (add `-Install` to also install over USB) |
-| Where it goes | Only the phone on the cable | Public GitHub pre-release `v<version>-build<n>`, downloadable anywhere |
+| Where it goes | Only the phone on the cable | Public GitHub pre-release `v<version>-build.<n>`, downloadable anywhere |
 | How often | Every iteration, as often as needed | Only at the moments below |
 
 Releases are permanent. They are never deleted unless the owner asks, so each one should be worth keeping.

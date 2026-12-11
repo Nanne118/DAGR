@@ -9,7 +9,7 @@
 
     Steps: require a clean, committed working tree and entries under "Unreleased" in
     CHANGELOG.md; build and run unit tests; push the current branch; create release
-    "v<versionName>-build<commit count>" with the APK and changelog entries as notes; then move
+    "v<versionName>-build.<commit count>" with the APK and changelog entries as notes; then move
     those entries under the release's heading in CHANGELOG.md and commit and push that.
     Releases are never deleted unless -Keep is given.
 
@@ -54,19 +54,20 @@ if (git status --porcelain) {
 }
 Invoke-Checked 'gh auth status' { gh auth status *> $null }
 
-# The commit to release.
-$commit = (git rev-parse --verify --quiet "$Commit^{commit}")
-if (-not $commit) { throw "'$Commit' is not a commit in this repository." }
-$commit = $commit.Trim()
+# The commit to release. ($target, not $commit: PowerShell variable names ignore case,
+# so $commit would overwrite the -Commit parameter.)
+$target = (git rev-parse --verify --quiet "$Commit^{commit}")
+if (-not $target) { throw "'$Commit' is not a commit in this repository." }
+$target = $target.Trim()
 $head = (git rev-parse HEAD).Trim()
-$isHead = $commit -eq $head
+$isHead = $target -eq $head
 if (-not $isHead) {
-    if (-not (Test-Native { git merge-base --is-ancestor $commit HEAD })) {
+    if (-not (Test-Native { git merge-base --is-ancestor $target HEAD })) {
         throw "Commit $Commit is not part of the current branch."
     }
     # Only docs or other non-app files may have changed since the released commit.
     $appPaths = @('app', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle')
-    $appChanges = git diff --name-only $commit HEAD -- $appPaths
+    $appChanges = git diff --name-only $target HEAD -- $appPaths
     if ($appChanges) {
         throw "Commits after $Commit change the app ($($appChanges -join ', ')). Release the newest commit instead, or the changelog entries would be mislabelled."
     }
@@ -82,14 +83,16 @@ if ($entries -notmatch '(?m)^- ') {
     throw 'CHANGELOG.md has nothing under "## Unreleased". Add the user-visible changes first (see RELEASING.md).'
 }
 
-$buildGradle = (git show "${commit}:app/build.gradle.kts") -join "`n"
+$buildGradle = (git show "${target}:app/build.gradle.kts") -join "`n"
 $versionName = [regex]::Match($buildGradle, 'versionName\s*=\s*"([^"]+)"').Groups[1].Value
-$buildNumber = (git rev-list --count $commit).Trim()
-$subject = (git log -1 --pretty=%s $commit).Trim()
-$tag = "v$versionName-build$buildNumber"
+$buildNumber = (git rev-list --count $target).Trim()
+$subject = (git log -1 --pretty=%s $target).Trim()
+# The dot makes GitHub sort releases numerically by build (build.12 after build.8);
+# without it, "build12" sorts as text before "build4".
+$tag = "v$versionName-build.$buildNumber"
 if (Test-Native { gh release view $tag }) { throw "Release $tag already exists; build $buildNumber was released before." }
 
-# Build: in the repository for the newest commit, otherwise in a temporary worktree at $commit.
+# Build: in the repository for the newest commit, otherwise in a temporary worktree at $target.
 $worktree = $null
 $apk = Join-Path $env:TEMP "DAGR-$tag.apk"
 try {
@@ -100,7 +103,7 @@ try {
             [void](Test-Native { git worktree remove --force $worktree })
             Remove-Item -Recurse -Force $worktree -ErrorAction SilentlyContinue
         }
-        Invoke-Checked 'git worktree add' { git worktree add --detach $worktree $commit }
+        Invoke-Checked 'git worktree add' { git worktree add --detach $worktree $target }
         $buildDir = $worktree
     }
     Push-Location $buildDir
@@ -124,13 +127,13 @@ $notes = @"
 $entries
 
 ---
-Debug build $buildNumber of DAGR $versionName from commit $($commit.Substring(0, 7)): $subject
+Debug build $buildNumber of DAGR $versionName from commit $($target.Substring(0, 7)): $subject
 
 Install: open this page on the phone, download the APK and open it (allow installs from your browser if asked).
 Signed with the development PC's debug key, so it updates the app installed from that PC without losing data.
 "@
 Invoke-Checked 'gh release create' {
-    gh release create $tag $apk --target $commit --title "DAGR $versionName build $buildNumber" --notes $notes --prerelease
+    gh release create $tag $apk --target $target --title "DAGR $versionName build $buildNumber" --notes $notes --prerelease
 }
 
 if ($Install) {
@@ -152,7 +155,7 @@ Invoke-Checked 'git push changelog' { git push origin $branch }
 
 if ($Keep -gt 0) {
     $builds = gh release list --limit 100 --json tagName,createdAt | ConvertFrom-Json |
-        Where-Object { $_.tagName -match '^v.+-build\d+$' } |
+        Where-Object { $_.tagName -match '^v.+-build\.?\d+$' } |
         Sort-Object createdAt -Descending
     $builds | Select-Object -Skip $Keep | ForEach-Object {
         Write-Host "Deleting old release $($_.tagName)"
