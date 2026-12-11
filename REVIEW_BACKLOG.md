@@ -36,7 +36,7 @@ Open findings from the first-release review (December 2026) and device checks st
 
 ### Engineering
 
-- Room database is version 1 with `exportSchema = false` and no migrations. Any schema change will crash for existing users. Set up schema export and migrations before changing entities.
+- Room database is at version 2, with schema export (`app/schemas/`) and a hand-written 1→2 migration. That migration was checked against a copy of the phone's database, but there is no automated migration test yet (needs `MigrationTestHelper` as an instrumented test). Add one before the next schema change.
 - `MainActivity.kt` holds almost all UI and state (about 1300 lines, no ViewModel). Split it before adding tracks or routes.
 - `GpxCodec` has no tests (roadmap guardrail). It depends on `android.util.Xml`, so use Robolectric or a pure-JVM parser abstraction.
 - `pendingExport` is not saved across process death while the file picker is open, so the export can be empty.

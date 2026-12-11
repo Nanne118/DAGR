@@ -23,7 +23,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,10 +79,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -169,13 +174,16 @@ private fun DagrApp() {
             scope.launch {
                 try {
                     val imported = withContext(Dispatchers.IO) {
-                        GpxCodec.read(context.contentResolver, uri).map { (name, coordinate) ->
+                        val parsed = GpxCodec.read(context.contentResolver, uri)
+                        val firstNumber = dao.nextWaypointNumber(collectionId)
+                        parsed.mapIndexed { index, (name, coordinate) ->
                             Waypoint(
                                 id = UUID.randomUUID().toString(),
                                 collectionId = collectionId,
                                 name = name,
                                 latitude = coordinate.first,
-                                longitude = coordinate.second
+                                longitude = coordinate.second,
+                                number = firstNumber + index
                             )
                         }
                     }
@@ -225,6 +233,8 @@ private fun DagrApp() {
 
     var collections by remember { mutableStateOf(emptyList<WaypointCollection>()) }
     var waypoints by remember { mutableStateOf(emptyList<Waypoint>()) }
+    // Waypoints of every set, for the map and the active destination.
+    var allWaypoints by remember { mutableStateOf(emptyList<Waypoint>()) }
     var selectedWaypointId by rememberSaveable {
         mutableStateOf(preferences.getString("selected_waypoint", null))
     }
@@ -265,10 +275,13 @@ private fun DagrApp() {
             collections = current
             if (current.isEmpty()) {
                 dao.insertCollection(
-                    WaypointCollection(UUID.randomUUID().toString(), "My waypoints")
+                    WaypointCollection(UUID.randomUUID().toString(), "My waypoints", dao.nextStyleIndex())
                 )
             }
         }
+    }
+    LaunchedEffect(dao) {
+        dao.observeAllWaypoints().collect { allWaypoints = it }
     }
 
     LaunchedEffect(collections) {
@@ -304,8 +317,29 @@ private fun DagrApp() {
         onAccuracy = { headingAccuracy.intValue = it }
     )
 
-    val selectedWaypoint = waypoints.firstOrNull { it.id == selectedWaypointId }
+    val selectedWaypoint = allWaypoints.firstOrNull { it.id == selectedWaypointId }
     val collection = collections.firstOrNull { it.id == selectedCollectionId }
+    val styleIndexByCollection = collections.associate { it.id to it.styleIndex }
+    // Own-position arrow on the north-up map: true heading, in 5° steps so the marker is not
+    // redrawn for every small sensor change. Null when the heading is unknown.
+    val mapHeading by remember {
+        derivedStateOf {
+            val magnetic = heading.floatValue
+            if (!magnetic.isFinite()) {
+                null
+            } else {
+                val declination = location?.let {
+                    GeomagneticField(
+                        it.latitude.toFloat(),
+                        it.longitude.toFloat(),
+                        it.altitude.toFloat(),
+                        System.currentTimeMillis()
+                    ).declination
+                } ?: 0f
+                normalizeDegrees((Math.round((magnetic + declination) / 5f) * 5).toFloat())
+            }
+        }
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -389,6 +423,7 @@ private fun DagrApp() {
                     heading = heading.floatValue,
                     headingAccuracy = headingAccuracy.intValue,
                     waypoint = selectedWaypoint,
+                    waypointStyle = selectedWaypoint?.let { setStyle(styleIndexByCollection[it.collectionId] ?: 0) },
                     coordinateFormat = coordinateFormat,
                     locationError = locationError,
                     onRequestPermission = {
@@ -403,7 +438,10 @@ private fun DagrApp() {
                 MainTab.MAP -> MapScreen(
                     modifier = Modifier.padding(contentPadding),
                     location = location,
-                    waypoints = waypoints,
+                    trueHeading = mapHeading,
+                    collections = collections,
+                    waypoints = allWaypoints,
+                    selectedWaypointId = selectedWaypointId,
                     onCenterReader = { readMapCenter = it }
                 )
                 MainTab.WAYPOINTS -> WaypointsScreen(
@@ -417,7 +455,11 @@ private fun DagrApp() {
                     onSelectCollection = { selectedCollectionId = it },
                     onAddCollection = { name ->
                         scope.launch {
-                            val newCollection = WaypointCollection(UUID.randomUUID().toString(), name)
+                            val newCollection = WaypointCollection(
+                                UUID.randomUUID().toString(),
+                                name,
+                                withContext(Dispatchers.IO) { dao.nextStyleIndex() }
+                            )
                             try {
                                 withContext(Dispatchers.IO) {
                                     dao.insertCollection(newCollection)
@@ -510,13 +552,15 @@ private fun DagrApp() {
                     val oldWaypoint = editingWaypoint
                     scope.launch(Dispatchers.IO) {
                         try {
+                            val collectionId = oldWaypoint?.collectionId ?: targetCollection
                             dao.insertWaypoint(
                                 Waypoint(
                                     id = oldWaypoint?.id ?: UUID.randomUUID().toString(),
-                                    collectionId = oldWaypoint?.collectionId ?: targetCollection,
+                                    collectionId = collectionId,
                                     name = name,
                                     latitude = latitude,
-                                    longitude = longitude
+                                    longitude = longitude,
+                                    number = oldWaypoint?.number ?: dao.nextWaypointNumber(collectionId)
                                 )
                             )
                         } catch (error: android.database.sqlite.SQLiteException) {
@@ -532,6 +576,16 @@ private fun DagrApp() {
     }
 }
 
+/** The waypoint's map marker (set shape and colour with its number), for use in lists and cards. */
+@Composable
+private fun WaypointBadge(style: SetStyle, number: Int?, size: androidx.compose.ui.unit.Dp, active: Boolean = false) {
+    val sizePx = with(LocalDensity.current) { size.roundToPx() }
+    val bitmap = remember(style, number, sizePx, active) {
+        drawWaypointMarker(style, number?.toString(), sizePx, active).asImageBitmap()
+    }
+    Image(bitmap = bitmap, contentDescription = number?.let { "Waypoint $it" }, modifier = Modifier.size(size))
+}
+
 @Composable
 private fun NavigateScreen(
     modifier: Modifier,
@@ -539,6 +593,7 @@ private fun NavigateScreen(
     heading: Float,
     headingAccuracy: Int,
     waypoint: Waypoint?,
+    waypointStyle: SetStyle?,
     coordinateFormat: CoordinateFormat,
     locationError: String?,
     onRequestPermission: () -> Unit
@@ -657,7 +712,13 @@ private fun NavigateScreen(
             ) {
                 Column(Modifier.padding(18.dp)) {
                     Text("DESTINATION", style = MaterialTheme.typography.labelSmall, color = MutedText)
-                    Text(waypoint.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (waypointStyle != null) {
+                            WaypointBadge(waypointStyle, waypoint.number, 30.dp)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(waypoint.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Metric("DIST", distance?.let(::formatDistance) ?: "--", Modifier.weight(1f))
@@ -773,10 +834,16 @@ private fun CompassDial(heading: Float, targetBearing: Float?, modifier: Modifie
 private fun MapScreen(
     modifier: Modifier,
     location: Location?,
+    trueHeading: Float?,
+    collections: List<WaypointCollection>,
     waypoints: List<Waypoint>,
+    selectedWaypointId: String?,
     onCenterReader: ((() -> Pair<Double, Double>)?) -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val waypointMarkerPx = with(density) { 30.dp.roundToPx() }
+    val ownshipMarkerPx = with(density) { 40.dp.roundToPx() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember(context) {
         MapView(context).apply {
@@ -793,28 +860,55 @@ private fun MapScreen(
     }
 
     var centeredOnFirstFix by remember(mapView) { mutableStateOf(location != null) }
-    LaunchedEffect(mapView, location?.latitude, location?.longitude, waypoints) {
+    LaunchedEffect(mapView, location?.latitude, location?.longitude) {
         if (location != null && !centeredOnFirstFix) {
             mapView.controller.setZoom(POSITION_ZOOM)
             mapView.controller.setCenter(GeoPoint(location.latitude, location.longitude))
             centeredOnFirstFix = true
         }
-        mapView.overlays.clear()
-        location?.let { current ->
-            Marker(mapView).apply {
-                position = GeoPoint(current.latitude, current.longitude)
-                title = "Your position"
+    }
+
+    // Waypoint markers sit below the own-position marker, which is always drawn last (on top).
+    val waypointMarkers = remember(mapView) { mutableListOf<Marker>() }
+    val ownshipMarker = remember(mapView) {
+        Marker(mapView).apply {
+            title = "Your position"
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        }
+    }
+    val collectionsById = collections.associateBy { it.id }
+    LaunchedEffect(mapView, waypoints, collections, selectedWaypointId) {
+        mapView.overlays.removeAll(waypointMarkers)
+        waypointMarkers.clear()
+        // Draw the active waypoint last so it is not hidden under its neighbours.
+        waypoints.sortedBy { it.id == selectedWaypointId }.forEach { waypoint ->
+            val set = collectionsById[waypoint.collectionId]
+            val active = waypoint.id == selectedWaypointId
+            waypointMarkers += Marker(mapView).apply {
+                position = GeoPoint(waypoint.latitude, waypoint.longitude)
+                title = "${waypoint.number}. ${waypoint.name}"
+                snippet = set?.name
+                icon = BitmapDrawable(
+                    context.resources,
+                    drawWaypointMarker(
+                        setStyle(set?.styleIndex ?: 0),
+                        waypoint.number.toString(),
+                        if (active) (waypointMarkerPx * 1.25f).toInt() else waypointMarkerPx,
+                        active
+                    )
+                )
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                mapView.overlays.add(this)
             }
         }
-        waypoints.forEach { waypoint ->
-            Marker(mapView).apply {
-                position = GeoPoint(waypoint.latitude, waypoint.longitude)
-                title = waypoint.name
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                mapView.overlays.add(this)
-            }
+        mapView.overlays.addAll(0, waypointMarkers)
+        mapView.invalidate()
+    }
+    LaunchedEffect(mapView, location?.latitude, location?.longitude, trueHeading) {
+        mapView.overlays.remove(ownshipMarker)
+        if (location != null) {
+            ownshipMarker.position = GeoPoint(location.latitude, location.longitude)
+            ownshipMarker.icon = BitmapDrawable(context.resources, drawOwnshipMarker(trueHeading, ownshipMarkerPx))
+            mapView.overlays.add(ownshipMarker)
         }
         mapView.invalidate()
     }
@@ -885,6 +979,28 @@ private fun MapScreen(
             }
             drawCircle(CanvasColor, radius = 5.dp.toPx(), center = mid)
             drawCircle(TargetColor, radius = 3.5.dp.toPx(), center = mid)
+        }
+        // Legend: one row per set that has waypoints, with its marker shape and colour.
+        val setsOnMap = waypoints.map { it.collectionId }.toSet()
+        val legend = collections.filter { it.id in setsOnMap }
+        if (legend.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xCC111713))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                legend.forEach { set ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WaypointBadge(setStyle(set.styleIndex), null, 16.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(set.name, color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
         }
         OutlinedButton(
             onClick = {
@@ -1011,6 +1127,13 @@ private fun WaypointsScreen(
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                WaypointBadge(
+                                    setStyle(selectedCollection?.styleIndex ?: 0),
+                                    waypoint.number,
+                                    30.dp,
+                                    active = waypoint.id == selectedWaypointId
+                                )
+                                Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(waypoint.name, fontWeight = FontWeight.SemiBold)
                                     Text(

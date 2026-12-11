@@ -17,6 +17,11 @@ fun git(vararg args: String): String? = try {
 val gitBuildNumber = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
 val gitCommit = git("rev-parse", "--short", "HEAD") ?: "unknown"
 
+// Room writes each database version's schema here; commit them so migrations can be checked.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "org.dagr.navigation"
     compileSdk = 35
