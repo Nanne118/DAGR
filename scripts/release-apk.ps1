@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the debug APK, publishes it as a GitHub pre-release, and keeps only the newest builds.
+    Builds the debug APK and publishes it as a GitHub pre-release.
 
 .DESCRIPTION
     APKs are attached to GitHub Releases rather than committed, so they never bloat git history.
@@ -8,15 +8,17 @@
     else could not update the installed app without uninstalling it (and losing its waypoints).
 
     Steps: require a clean, committed working tree; build and run unit tests; push the current
-    branch; create release "v<versionName>-build<commit count>" with the APK attached; delete
-    older build releases (and their tags) beyond -Keep.
+    branch; create release "v<versionName>-build<commit count>" with the APK attached.
+    Releases are never deleted unless -Keep is given.
 
 .EXAMPLE
     .\scripts\release-apk.ps1
     .\scripts\release-apk.ps1 -Install    # also install on the USB-connected phone
+    .\scripts\release-apk.ps1 -Keep 5     # also delete build releases older than the newest 5
 #>
 param(
-    [int]$Keep = 3,
+    # 0 (the default) keeps every release.
+    [int]$Keep = 0,
     [switch]$Install
 )
 
@@ -59,13 +61,14 @@ Invoke-Checked 'gh release create' {
 }
 Remove-Item $apk
 
-# Keep only the newest $Keep build releases.
-$builds = gh release list --limit 100 --json tagName,createdAt | ConvertFrom-Json |
-    Where-Object { $_.tagName -match '^v.+-build\d+$' } |
-    Sort-Object createdAt -Descending
-$builds | Select-Object -Skip $Keep | ForEach-Object {
-    Write-Host "Deleting old release $($_.tagName)"
-    Invoke-Checked "gh release delete $($_.tagName)" { gh release delete $_.tagName --cleanup-tag --yes }
+if ($Keep -gt 0) {
+    $builds = gh release list --limit 100 --json tagName,createdAt | ConvertFrom-Json |
+        Where-Object { $_.tagName -match '^v.+-build\d+$' } |
+        Sort-Object createdAt -Descending
+    $builds | Select-Object -Skip $Keep | ForEach-Object {
+        Write-Host "Deleting old release $($_.tagName)"
+        Invoke-Checked "gh release delete $($_.tagName)" { gh release delete $_.tagName --cleanup-tag --yes }
+    }
 }
 
 if ($Install) {
