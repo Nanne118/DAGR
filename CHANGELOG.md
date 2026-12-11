@@ -4,6 +4,8 @@ User-visible changes for each GitHub release. Add entries under *Unreleased* as 
 
 ## Unreleased
 
+## 0.1.0 build 8 (2026-12-11)
+
 - Settings shows the installed version, build number and commit, for example `DAGR 0.1.0 build 8 · 1a2b3c4`.
 
 ## 0.1.0 build 4 (2026-12-11)
