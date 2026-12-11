@@ -1,7 +1,10 @@
 package org.dagr.navigation
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -11,8 +14,10 @@ import android.hardware.GeomagneticField
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +63,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +90,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.dagr.navigation.data.GpxCodec
@@ -99,6 +108,12 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** Map zoom used when centring on the user's position. */
+private const val POSITION_ZOOM = 16.0
+
+/** Map zoom used before any position is known: a world overview rather than open ocean at 0,0. */
+private const val WORLD_ZOOM = 3.0
+
 private val Forest = Color(0xFFB9D2A2)
 private val CanvasColor = Color(0xFF111713)
 private val PanelColor = Color(0xFF1B241E)
@@ -108,6 +123,10 @@ private val TargetColor = Color(0xFFFFB74D)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Configuration.getInstance().apply {
+            load(applicationContext, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            userAgentValue = packageName
+        }
         setContent { DagrApp() }
     }
 }
@@ -222,10 +241,13 @@ private fun DagrApp() {
     }
     var editingWaypoint by remember { mutableStateOf<Waypoint?>(null) }
     var showWaypointEditor by remember { mutableStateOf(false) }
+    // Set by the Map screen while it is shown; reads the coordinates under the centre dot.
+    var readMapCenter by remember { mutableStateOf<(() -> Pair<Double, Double>)?>(null) }
     var draftCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var location by remember { mutableStateOf<Location?>(null) }
     var locationError by remember { mutableStateOf<String?>(null) }
     val heading = remember { mutableFloatStateOf(Float.NaN) }
+    val headingAccuracy = remember { mutableIntStateOf(SensorManager.SENSOR_STATUS_ACCURACY_HIGH) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -277,7 +299,10 @@ private fun DagrApp() {
         onLocation = { location = it },
         onError = { locationError = it }
     )
-    DeviceHeading(onHeading = { heading.floatValue = it })
+    DeviceHeading(
+        onHeading = { heading.floatValue = it },
+        onAccuracy = { headingAccuracy.intValue = it }
+    )
 
     val selectedWaypoint = waypoints.firstOrNull { it.id == selectedWaypointId }
     val collection = collections.firstOrNull { it.id == selectedCollectionId }
@@ -314,16 +339,21 @@ private fun DagrApp() {
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 2.sp
                         )
-                        Text(
-                            when {
-                                !hasLocationPermission -> "LOCATION PERMISSION NEEDED"
-                                locationError != null -> locationError!!.uppercase(Locale.US)
-                                location != null -> "POSITION ACTIVE"
-                                else -> "WAITING FOR GPS FIX"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (location != null && locationError == null) Forest else MutedText
+                        FixStatusLine(
+                            hasPermission = hasLocationPermission,
+                            location = location,
+                            locationError = locationError
                         )
+                    }
+                    val readCenter = readMapCenter
+                    if (activeTab == MainTab.MAP.name && readCenter != null) {
+                        TextButton(onClick = {
+                            editingWaypoint = null
+                            draftCoordinates = readCenter()
+                            showWaypointEditor = true
+                        }) {
+                            Text("Add WP")
+                        }
                     }
                     TextButton(onClick = { showSettings = true }) {
                         Text("Settings")
@@ -357,6 +387,7 @@ private fun DagrApp() {
                     modifier = Modifier.padding(contentPadding),
                     location = location,
                     heading = heading.floatValue,
+                    headingAccuracy = headingAccuracy.intValue,
                     waypoint = selectedWaypoint,
                     coordinateFormat = coordinateFormat,
                     locationError = locationError,
@@ -373,11 +404,7 @@ private fun DagrApp() {
                     modifier = Modifier.padding(contentPadding),
                     location = location,
                     waypoints = waypoints,
-                    onAddAtCenter = { latitude, longitude ->
-                        editingWaypoint = null
-                        draftCoordinates = latitude to longitude
-                        showWaypointEditor = true
-                    }
+                    onCenterReader = { readMapCenter = it }
                 )
                 MainTab.WAYPOINTS -> WaypointsScreen(
                     modifier = Modifier.padding(contentPadding),
@@ -510,6 +537,7 @@ private fun NavigateScreen(
     modifier: Modifier,
     location: Location?,
     heading: Float,
+    headingAccuracy: Int,
     waypoint: Waypoint?,
     coordinateFormat: CoordinateFormat,
     locationError: String?,
@@ -584,6 +612,13 @@ private fun NavigateScreen(
         Spacer(Modifier.height(6.dp))
         if (location == null && !locationError.isNullOrBlank()) {
             Text(locationError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (heading.isFinite() && headingAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
+            Text(
+                "Compass accuracy is low. Move the phone in a figure-8, away from metal and electronics.",
+                color = TargetColor,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
 
         Box(
@@ -739,25 +774,29 @@ private fun MapScreen(
     modifier: Modifier,
     location: Location?,
     waypoints: List<Waypoint>,
-    onAddAtCenter: (Double, Double) -> Unit
+    onCenterReader: ((() -> Pair<Double, Double>)?) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember(context) {
-        Configuration.getInstance().userAgentValue = context.packageName
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
-            controller.setZoom(12.0)
-            val initialPoint = location?.let { GeoPoint(it.latitude, it.longitude) } ?: GeoPoint(0.0, 0.0)
-            controller.setCenter(initialPoint)
+            if (location != null) {
+                controller.setZoom(POSITION_ZOOM)
+                controller.setCenter(GeoPoint(location.latitude, location.longitude))
+            } else {
+                controller.setZoom(WORLD_ZOOM)
+                controller.setCenter(GeoPoint(30.0, 0.0))
+            }
         }
     }
 
     var centeredOnFirstFix by remember(mapView) { mutableStateOf(location != null) }
     LaunchedEffect(mapView, location?.latitude, location?.longitude, waypoints) {
         if (location != null && !centeredOnFirstFix) {
-            mapView.controller.animateTo(GeoPoint(location.latitude, location.longitude))
+            mapView.controller.setZoom(POSITION_ZOOM)
+            mapView.controller.setCenter(GeoPoint(location.latitude, location.longitude))
             centeredOnFirstFix = true
         }
         mapView.overlays.clear()
@@ -812,33 +851,56 @@ private fun MapScreen(
         }
     }
 
+    DisposableEffect(mapView) {
+        onCenterReader {
+            val center = mapView.mapCenter
+            center.latitude to center.longitude
+        }
+        onDispose { onCenterReader(null) }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { mapView },
             modifier = Modifier.fillMaxSize()
         )
-        Column(
+        // Centre dot: "Add WP" in the top bar places the new waypoint exactly here.
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(28.dp)
+        ) {
+            val mid = Offset(size.width / 2f, size.height / 2f)
+            val gap = 6.dp.toPx()
+            val outline = 4.dp.toPx()
+            val line = 2.dp.toPx()
+            listOf(
+                Offset(0f, mid.y) to Offset(mid.x - gap, mid.y),
+                Offset(mid.x + gap, mid.y) to Offset(size.width, mid.y),
+                Offset(mid.x, 0f) to Offset(mid.x, mid.y - gap),
+                Offset(mid.x, mid.y + gap) to Offset(mid.x, size.height)
+            ).forEach { (start, end) ->
+                drawLine(CanvasColor, start, end, strokeWidth = outline)
+                drawLine(TargetColor, start, end, strokeWidth = line)
+            }
+            drawCircle(CanvasColor, radius = 5.dp.toPx(), center = mid)
+            drawCircle(TargetColor, radius = 3.5.dp.toPx(), center = mid)
+        }
+        OutlinedButton(
+            onClick = {
+                location?.let {
+                    if (mapView.zoomLevelDouble < POSITION_ZOOM - 4) {
+                        mapView.controller.setZoom(POSITION_ZOOM)
+                    }
+                    mapView.controller.animateTo(GeoPoint(it.latitude, it.longitude))
+                }
+            },
+            enabled = location != null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(12.dp)
         ) {
-            OutlinedButton(
-                onClick = {
-                    location?.let {
-                        mapView.controller.animateTo(GeoPoint(it.latitude, it.longitude))
-                    }
-                },
-                enabled = location != null
-            ) {
-                Text("Recenter")
-            }
-            Button(onClick = {
-                val center = mapView.mapCenter
-                onAddAtCenter(center.latitude, center.longitude)
-            }) {
-                Text("Add at center")
-            }
+            Text("Recenter")
         }
         Text(
             "© OpenStreetMap contributors",
@@ -1109,6 +1171,40 @@ private fun WaypointEditorDialog(
     )
 }
 
+/** Header status line: permission, errors, or the fix source, accuracy and age (ticks every second). */
+@Composable
+private fun FixStatusLine(hasPermission: Boolean, location: Location?, locationError: String?) {
+    var nowMillis by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            nowMillis = SystemClock.elapsedRealtime()
+        }
+    }
+    val ageMillis = location?.let { nowMillis - it.elapsedRealtimeNanos / 1_000_000 }
+    val fresh = ageMillis != null && ageMillis <= FIX_STALE_AFTER_MILLIS
+    Text(
+        when {
+            !hasPermission -> "LOCATION PERMISSION NEEDED"
+            location != null && ageMillis != null -> describeFix(
+                location.provider,
+                if (location.hasAccuracy()) location.accuracy else null,
+                ageMillis
+            )
+            locationError != null -> locationError.uppercase(Locale.US)
+            else -> "WAITING FOR POSITION"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (fresh) Forest else MutedText
+    )
+}
+
+/**
+ * Listens to every usable location provider at once (GPS, the platform fused provider and the
+ * network provider) and passes on the best fix. GPS alone never produces a fix indoors, while the
+ * network and fused providers do, so a position is available wherever other map apps have one.
+ * Provider changes (location toggled in quick settings) are picked up without restarting the app.
+ */
 @Composable
 private fun LocationUpdates(
     hasPermission: Boolean,
@@ -1125,64 +1221,114 @@ private fun LocationUpdates(
         if (!hasPermission) {
             onDispose { }
         } else {
-            val listener = object : LocationListener {
-                override fun onLocationChanged(newLocation: Location) {
-                    onLocation(newLocation)
+            var best: Location? = null
+            fun deliver(candidate: Location) {
+                val current = best
+                if (current == null || isBetterFix(candidate.quality(), current.quality())) {
+                    best = candidate
+                    onLocation(candidate)
                 }
+            }
+
+            val listeners = mutableMapOf<String, LocationListener>()
+            fun listener() = object : LocationListener {
+                override fun onLocationChanged(newLocation: Location) = deliver(newLocation)
+
+                // Explicit overrides: these interface methods have no default before Android 11.
+                override fun onProviderEnabled(provider: String) = Unit
+                override fun onProviderDisabled(provider: String) = Unit
 
                 @Deprecated("Deprecated in Android")
                 override fun onStatusChanged(providerName: String?, status: Int, extras: Bundle?) = Unit
             }
-            var registered = false
+
+            fun usableProviders(): List<String> {
+                val candidates = buildList {
+                    if (finePermission) add(LocationManager.GPS_PROVIDER)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+                val present = manager.allProviders
+                return candidates.filter { it in present && manager.isProviderEnabled(it) }
+            }
+
+            fun stopUpdates() {
+                listeners.values.forEach { manager.removeUpdates(it) }
+                listeners.clear()
+            }
+
             fun startUpdates() {
-                if (registered) return
+                stopUpdates()
                 try {
-                    val provider = when {
-                        finePermission && manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                            LocationManager.GPS_PROVIDER
-                        manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
-                            LocationManager.NETWORK_PROVIDER
-                        else -> null
+                    val providers = usableProviders()
+                    if (providers.isEmpty()) {
+                        onError("Location is turned off")
+                        return
                     }
-                    if (provider == null) {
-                        onError("No location provider is available")
-                    } else {
-                        manager.getLastKnownLocation(provider)?.let(onLocation)
-                        manager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
-                        registered = true
-                        onError(null)
+                    providers.forEach { provider ->
+                        manager.getLastKnownLocation(provider)?.let(::deliver)
+                        val providerListener = listener()
+                        manager.requestLocationUpdates(
+                            provider,
+                            1000L,
+                            0f,
+                            providerListener,
+                            Looper.getMainLooper()
+                        )
+                        listeners[provider] = providerListener
                     }
+                    onError(null)
                 } catch (_: SecurityException) {
+                    stopUpdates()
                     onError("Location permission changed; enable it to continue")
                 }
             }
-            fun stopUpdates() {
-                if (registered) {
-                    manager.removeUpdates(listener)
-                    registered = false
+
+            var started = false
+            val providerReceiver = object : BroadcastReceiver() {
+                override fun onReceive(receiverContext: Context, intent: Intent) {
+                    if (started) startUpdates()
                 }
             }
+            ContextCompat.registerReceiver(
+                context,
+                providerReceiver,
+                IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_START -> startUpdates()
-                    Lifecycle.Event.ON_STOP -> stopUpdates()
+                    Lifecycle.Event.ON_START -> {
+                        started = true
+                        startUpdates()
+                    }
+                    Lifecycle.Event.ON_STOP -> {
+                        started = false
+                        stopUpdates()
+                    }
                     else -> Unit
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                startUpdates()
-            }
             onDispose {
                 stopUpdates()
+                context.unregisterReceiver(providerReceiver)
                 lifecycleOwner.lifecycle.removeObserver(observer)
             }
         }
     }
 }
 
+private fun Location.quality() = FixQuality(
+    elapsedRealtimeMillis = elapsedRealtimeNanos / 1_000_000,
+    accuracyMeters = if (hasAccuracy()) accuracy else null,
+    provider = provider
+)
+
+/** Magnetic heading of the direction the user faces, smoothed, plus the sensor's accuracy status. */
 @Composable
-private fun DeviceHeading(onHeading: (Float) -> Unit) {
+private fun DeviceHeading(onHeading: (Float) -> Unit, onAccuracy: (Int) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sensorManager = remember(context) {
@@ -1196,17 +1342,18 @@ private fun DeviceHeading(onHeading: (Float) -> Unit) {
             onHeading(Float.NaN)
             onDispose { }
         } else {
+            @Suppress("DEPRECATION")
+            val display = (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
             val listener = object : SensorEventListener {
+                private val rotation = FloatArray(9)
+                private val remapped = FloatArray(9)
+                // ~50 samples/s; a weight of 0.08 per sample settles in roughly a quarter second.
+                private val smoother = HeadingSmoother(0.08f)
                 private var lastHeading = Float.NaN
 
                 override fun onSensorChanged(event: SensorEvent) {
-                    val rotation = FloatArray(9)
-                    val remapped = FloatArray(9)
-                    val orientation = FloatArray(3)
                     SensorManager.getRotationMatrixFromVector(rotation, event.values)
-                    val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                    val displayRotation = windowManager.defaultDisplay.rotation
-                    val axes = when (displayRotation) {
+                    val axes = when (display.rotation) {
                         android.view.Surface.ROTATION_90 ->
                             SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
                         android.view.Surface.ROTATION_180 ->
@@ -1216,8 +1363,8 @@ private fun DeviceHeading(onHeading: (Float) -> Unit) {
                         else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
                     }
                     SensorManager.remapCoordinateSystem(rotation, axes.first, axes.second, remapped)
-                    SensorManager.getOrientation(remapped, orientation)
-                    val nextHeading = normalizeDegrees(Math.toDegrees(orientation[0].toDouble()).toFloat())
+                    val raw = headingFromRotationMatrix(remapped) ?: return
+                    val nextHeading = smoother.update(raw)
                     val difference = abs(((nextHeading - lastHeading + 540f) % 360f) - 180f)
                     if (!lastHeading.isFinite() || difference >= 0.5f) {
                         lastHeading = nextHeading
@@ -1225,7 +1372,7 @@ private fun DeviceHeading(onHeading: (Float) -> Unit) {
                     }
                 }
 
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = onAccuracy(accuracy)
             }
 
             var registered = false
@@ -1234,7 +1381,7 @@ private fun DeviceHeading(onHeading: (Float) -> Unit) {
                     registered = sensorManager.registerListener(
                         listener,
                         sensor,
-                        SensorManager.SENSOR_DELAY_UI
+                        SensorManager.SENSOR_DELAY_GAME
                     )
                 }
             }
@@ -1272,8 +1419,6 @@ private fun hasAnyLocationPermission(context: Context): Boolean =
 private fun hasFineLocationPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
-
-private fun normalizeDegrees(value: Float): Float = ((value % 360f) + 360f) % 360f
 
 private fun formatDistance(meters: Float): String =
     if (meters < 1000f) {

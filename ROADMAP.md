@@ -7,7 +7,7 @@ This roadmap records product ideas beyond the sensible first release so that lat
 - Live position and device heading on a glanceable Navigate screen
 - Selected waypoint bearing and distance
 - Coordinate display setting: decimal latitude/longitude or MGRS
-- Interactive map with current-position and waypoint markers
+- Interactive map with current-position and waypoint markers, and a centre dot for placing new waypoints ("Add WP")
 - Multiple locally stored waypoint collections
 - Add, edit, select, and delete waypoints
 - GPX waypoint import and export
@@ -20,9 +20,40 @@ This roadmap records product ideas beyond the sensible first release so that lat
 - Track recording with pause/resume, elapsed time, distance, and a GPX track export
 - Routes, route legs, and turn-by-turn bearing/distance to the next route point
 - Elevation, speed, trip statistics, and optional arrival-radius alerts
-- Magnetic/true-north preference, declination handling, and configurable angular units
-- Better compass calibration guidance and sensor quality reporting
+- Magnetic/true-north preference, declination handling, and configurable angular units (see *Compass and sensors*)
 - Lock-screen/foreground navigation mode with carefully scoped background location use
+
+### Compass and sensors
+
+Inspired by the *Digital Compass* app by Axiomatic Inc. Reference screenshots are kept only on the development PC in `Examples/Digital_Compass_Android/`, which is git-ignored because they are third-party app screenshots that include an ad banner: `…024159` and `…024212` show the compass, `…024148` the settings, and `…024134` the sensor status screen. Use them for behaviour and layout ideas only, not to copy the look or assets.
+
+Compass dial:
+
+- Toggle at the top of the Navigate screen between **magnetic heading** and **true heading** (declination-corrected), with the active reference labelled on every bearing and heading
+- Large heading readout above the dial with an 8-point direction, for example `44° NE` or `210° SW`, and a fixed lubber-line triangle at the top of the dial
+- Upright dial labels, as a setting that is **on by default**: the cardinal letters (N, E, S, W) and the 30° numbers move around with the dial but are drawn upright, so they always read normally (`…024212` shows this facing SW). When off, labels turn with the dial as they do now.
+- A red north tick on the outer ring, and graduation marks every 2°, with longer marks every 30°
+- Bubble level (crosshair and ball in the centre of the dial) to show when the phone is held flat enough for an accurate reading
+- Smooth, animated dial rotation. Basic heading smoothing has been in place since the first-release fixes; polish the animation and make the smoothing strength adjustable.
+
+Settings and diagnostics (`…024148`, `…024134`):
+
+- **Show magnetic field strength**: a µT readout on the Navigate screen, warning when the field is far outside the normal Earth range (about 25–65 µT), which points to nearby metal or electronics
+- **Keep screen on** while the app is in the foreground
+- **Sensor status** screen under an "Advanced" heading in Settings. It lists each sensor the app uses or could use (magnetometer, accelerometer, gyroscope, rotation vector, barometer, GPS) with its name, vendor and type, and a state of Good, Low accuracy, Unreliable or Missing. Bad states come with calibration guidance.
+
+### Heading tape (phone held up)
+
+A view for holding the phone up in front of you (portrait or landscape), instead of tilted down as a compass. It works like the heading tape in an aircraft HUD or on a submarine helm. See [Examples/Heading_Tape/](Examples/Heading_Tape/): `headingtape hud.jpg` (HUD tape with a target marker and an HDG/DTG box) and `headingtape submarine.png` (tape with a centre lubber line and a digital readout below).
+
+- A horizontal tape that scrolls smoothly as you turn, with a fixed centre lubber line. Labels every 10° in three digits (`330 340 350 000 010`), with minor ticks every 5° and 1°.
+- A boxed digital heading readout centred under the lubber line, for example `047°`, labelled MAG or TRUE according to the heading toggle
+- **Waypoint marker**: when a waypoint is selected, a caret or box on the tape marks its bearing. When the bearing is outside the visible part of the tape, an arrow at that edge of the tape (◀ or ▶) points the shorter way to turn, with the degrees to turn, for example `◀ 47°`.
+- A data box like the HUD's `HDG / DTG`: heading, bearing to the waypoint, and distance to go
+- Uses the heading of the direction the back camera faces (already handled by `headingFromRotationMatrix`), so it stays steady when the phone is held upright, in portrait or landscape
+- Switch between dial and tape automatically when the phone is raised past about 60° tilt or lowered again, with a manual override, plus a high-contrast green HUD colour option
+- Later, optional: show the tape over the live camera view. This needs the camera permission and a clear reason for it.
+- Tests for tape position, label placement around 360/000, and the shorter-turn direction and amount
 
 ### Maps and offline use
 
