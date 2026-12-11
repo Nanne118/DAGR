@@ -22,6 +22,12 @@ Open the repository in Android Studio and sync the Gradle project, or build from
 .\gradlew.bat :app:testDebugUnitTest
 ```
 
+### Test builds on GitHub Releases
+
+`.\scripts\release-apk.ps1` builds and tests the debug APK, pushes the current branch, and publishes the APK as a GitHub pre-release (`v<version>-build<n>`), keeping the newest three. Add `-Install` to also install it on a USB-connected phone. It requires a clean working tree and the GitHub CLI (`gh auth login`). APKs are never committed to the repository.
+
+Build on the same PC each time: the APK is signed with that PC's debug key, and Android only accepts an update signed with the same key as the installed app.
+
 The first launch requests location permission. The compass uses the device rotation-vector sensor. The map uses OpenStreetMap raster tiles and displays attribution; map tiles require an internet connection. Waypoints and GPX import/export are stored locally and remain available offline.
 
 ## Data formats and coordinate display
